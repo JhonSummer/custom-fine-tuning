@@ -80,6 +80,8 @@ def fit(model, tokenizer, device, features, eval_data, config, hooks, run_dir: P
     accum = int(training.get("grad_accum_steps", 1))
     max_grad_norm = float(training.get("max_grad_norm", 1.0))
     eval_every = int(training.get("eval_every", 0))
+    every_minutes = float(training.get("checkpoint_every_minutes", 12))
+    every_steps = int(training.get("checkpoint_every_steps") or 0)
     lr = float(training.get("lr", 3e-4))
     params = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(params, lr=lr)
@@ -96,6 +98,7 @@ def fit(model, tokenizer, device, features, eval_data, config, hooks, run_dir: P
         torch.manual_seed(seed)
     batches = iter(build_dataloader(features, config, tokenizer.pad_token_id, epoch, batch_in_epoch))
 
+    last_save = time.time()
     model.train()
     while step < max_steps:
         loss_sum, supervised = 0.0, 0
@@ -124,6 +127,11 @@ def fit(model, tokenizer, device, features, eval_data, config, hooks, run_dir: P
         if deadline is not None and time.time() >= deadline:
             print(f"deadline reached after step {step}; saving and stopping")
             break
+        due = (every_steps and step % every_steps == 0) or time.time() - last_save >= 60 * every_minutes
+        if due and step < max_steps:
+            position = {"step": step, "epoch": epoch, "batch_in_epoch": batch_in_epoch}
+            save_checkpoint(run_dir / "checkpoint", model, tokenizer, optimizer, position)
+            last_save = time.time()
     position = {"step": step, "epoch": epoch, "batch_in_epoch": batch_in_epoch}
     save_checkpoint(run_dir / "checkpoint", model, tokenizer, optimizer, position)
     return step

@@ -17,4 +17,5 @@ training:
   max_source_length: 32
   max_target_length: 32
   eval_every: 0
+  checkpoint_every_minutes: 12
   seed: 0

@@ -19,6 +19,9 @@ python train.py --run-dir experiments/t5-seq2seq/run-smoke --max-steps 10  # con
 python train.py --run-dir ... --deadline-minutes 50   # save and stop after the first update past the budget
 ```
 
+`fit()` also saves a resumable checkpoint between updates every `training.checkpoint_every_minutes` (default 12)
+and, if set, every `training.checkpoint_every_steps`, plus at the end and at the deadline.
+
 Only flags you pass override the YAML. A run folder is never overwritten.
 
 ## Reading order
