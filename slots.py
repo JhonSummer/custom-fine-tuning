@@ -70,9 +70,28 @@ def check_output(name: str, value):
     return value
 
 
+def contains(sequence: list, part: list) -> bool:
+    return any(sequence[i : i + len(part)] == part for i in range(len(sequence) - len(part) + 1))
+
+
+def check_encode(value: dict, row: dict, tokenizer) -> dict:
+    """Seq2seq checks that need the row and tokenizer: masked label padding, no target copied into the source."""
+    labels, pad = [int(x) for x in value["labels"]], tokenizer.pad_token_id
+    if pad is not None and pad in labels:
+        raise ValueError("dataset_adapters/encode: pad tokens in labels must be -100")
+    target = [x for x in labels if x not in (-100, tokenizer.eos_token_id)]
+    source = [int(x) for x in value["input_ids"] if int(x) != pad]
+    rendered = tokenizer(row["source"], add_special_tokens=False)["input_ids"]
+    if target and contains(source, target) and not contains(rendered, target):
+        raise ValueError("dataset_adapters/encode: target tokens leaked into input_ids")
+    return value
+
+
 def checked(name: str, fn, params: tuple):
     if tuple(inspect.signature(fn).parameters) != params:
         raise TypeError(f"slot {name} must have parameters {params}, got {tuple(inspect.signature(fn).parameters)}")
+    if name == "encode":
+        return lambda *args: check_encode(check_output(name, fn(*args)), *args[:2])  # args: row, tokenizer, config
     return lambda *args: check_output(name, fn(*args))
 
 
