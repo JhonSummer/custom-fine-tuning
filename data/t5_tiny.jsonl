@@ -1,0 +1,4 @@
+{"instruction": "translate English to German", "input": "The house is wonderful.", "output": "Das Haus ist wunderbar."}
+{"instruction": "translate English to German", "input": "I like to read books.", "output": "Ich lese gerne Buecher."}
+{"instruction": "summarize", "input": "The cat sat on the warm mat.", "output": "cat on mat"}
+{"instruction": "answer", "input": "What color is the sky on a clear day?", "output": "blue"}

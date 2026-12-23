@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Create a fine-tuning experiment and optionally launch train.py.
+"""Create a seq2seq experiment run and optionally call train.py.
 
-Prompt architecture: each template lives at prompts/<project>/<template_name>/
-as versioned files v1.jinja, v2.jinja, ... plus a `current` pointer file that
-names the active version (for example `v2`). Each run records project, template,
-resolved version, and a SHA-256 content hash so a prompt can be traced to its run.
+Prompt templates live at prompts/<project>/<template>/ as v1.jinja, v2.jinja,
+plus a `current` pointer. Each run records project, template, version, and sha256.
 """
 
 from __future__ import annotations
@@ -23,84 +21,35 @@ ROOT = Path(__file__).resolve().parent
 
 
 def load_yaml(path: Path) -> dict:
-    with path.open() as fh:
-        data = yaml.safe_load(fh) or {}
+    data = yaml.safe_load(path.read_text()) or {}
     if not isinstance(data, dict):
         raise ValueError(f"config must be a mapping: {path}")
     return data
 
 
 def resolve_prompt(project: str, template: str, version: str) -> dict:
-    tmpl_dir = ROOT / "prompts" / project / template
-    if not tmpl_dir.is_dir():
-        raise FileNotFoundError(f"prompt template directory missing: {tmpl_dir}")
-    resolved = version
+    folder = ROOT / "prompts" / project / template
     if version in ("current", "", None):
-        pointer = tmpl_dir / "current"
-        if not pointer.is_file():
-            raise FileNotFoundError(f"current pointer missing: {pointer}")
-        resolved = pointer.read_text().strip()
-    filename = resolved if resolved.endswith(".jinja") else f"{resolved}.jinja"
-    if filename.endswith(".jinja"):
-        resolved = filename[: -len(".jinja")]
-    path = tmpl_dir / filename
-    if not path.is_file():
-        raise FileNotFoundError(f"prompt version missing: {path}")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        version = (folder / "current").read_text().strip()
+    version = version.removesuffix(".jinja")
+    path = folder / f"{version}.jinja"
     return {
         "project": project,
         "template": template,
-        "version": resolved,
+        "version": version,
         "path": str(path.relative_to(ROOT)),
-        "sha256": digest,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
 
 
-def default_config(args: argparse.Namespace) -> dict:
-    example = ROOT / "experiments" / "example-tiny-sft" / "config.yaml"
-    if example.is_file() and args.experiment == "example-tiny-sft" and not args.config:
-        config = load_yaml(example)
-    elif args.config:
-        config = load_yaml(Path(args.config))
-    else:
-        config = {
-            "experiment": args.experiment,
-            "model": {
-                "name": args.model,
-                "type": "causal_lm",
-                "dtype": "float32",
-                "device_map": None,
-                "quantization": None,
-                "parallelism": {"tensor": 1, "pipeline": 1, "mesh": None},
-            },
-            "prompt": {},
-            "dataset": {"path": "data/tiny_sft.jsonl"},
-            "training": {
-                "max_steps": args.max_steps,
-                "batch_size": 2,
-                "lr": 0.0005,
-                "max_length": 32,
-                "seed": 0,
-            },
-            "adapter": {
-                "enabled": True,
-                "method": "lora",
-                "r": 4,
-                "lora_alpha": 8,
-                "lora_dropout": 0.0,
-                "target_modules": ["c_attn"],
-            },
-            "hooks": {
-                "gradient_checkpointing": False,
-                "sync_pad_eos": True,
-                "use_cache": False,
-            },
-            "patches": ["example"],
-        }
+def build_config(args: argparse.Namespace) -> dict:
+    base = Path(args.config) if args.config else ROOT / "experiments" / "t5-seq2seq" / "config.yaml"
+    config = load_yaml(base)
     config["experiment"] = args.experiment
     config.setdefault("model", {})
     if args.model:
         config["model"]["name"] = args.model
+    config["model"].setdefault("type", "seq2seq")
     config.setdefault("training", {})
     if args.max_steps is not None:
         config["training"]["max_steps"] = args.max_steps
@@ -112,59 +61,44 @@ def default_config(args: argparse.Namespace) -> dict:
     return config
 
 
-def write_prompt_link(run_dir: Path, prompt: dict) -> None:
-    (run_dir / "prompt.json").write_text(json.dumps(prompt, indent=2, sort_keys=True) + "\n")
-    target = ROOT / prompt["path"]
-    (run_dir / "prompt.pointer").write_text(prompt["path"] + "\n")
-    (run_dir / "prompt.jinja").write_bytes(target.read_bytes())
-
-
-def create_experiment(args: argparse.Namespace) -> Path:
-    config = default_config(args)
+def create_run(args: argparse.Namespace) -> Path:
+    config = build_config(args)
     prompt = resolve_prompt(args.prompt_project, args.prompt_template, args.prompt_version)
     exp_dir = ROOT / "experiments" / args.experiment
     exp_dir.mkdir(parents=True, exist_ok=True)
     (exp_dir / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    run_id = args.run_id or f"run-{stamp}"
+    run_id = args.run_id or datetime.now(timezone.utc).strftime("run-%Y%m%d-%H%M%S")
     run_dir = exp_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-    config_record = dict(config)
-    config_record["prompt_resolved"] = prompt
-    (run_dir / "config.json").write_text(json.dumps(config_record, indent=2, sort_keys=True) + "\n")
-    write_prompt_link(run_dir, prompt)
+    recorded = dict(config)
+    recorded["prompt_resolved"] = prompt
+    (run_dir / "config.json").write_text(json.dumps(recorded, indent=2) + "\n")
+    (run_dir / "prompt.json").write_text(json.dumps(prompt, indent=2) + "\n")
+    (run_dir / "prompt.pointer").write_text(prompt["path"] + "\n")
+    (run_dir / "prompt.jinja").write_bytes((ROOT / prompt["path"]).read_bytes())
     print(f"initialized {exp_dir}")
     print(f"created run {run_dir}")
-    print(
-        "prompt "
-        f"{prompt['project']}/{prompt['template']}@{prompt['version']} "
-        f"sha256={prompt['sha256']}"
-    )
+    print(f"prompt {prompt['project']}/{prompt['template']}@{prompt['version']} sha256={prompt['sha256']}")
     return run_dir
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Initialize a fine-tuning experiment run")
-    parser.add_argument("--experiment", required=True, help="experiment name")
-    parser.add_argument("--prompt-project", default="demo")
-    parser.add_argument("--prompt-template", default="instruction")
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Initialize a T5 seq2seq experiment run")
+    parser.add_argument("--experiment", default="t5-seq2seq")
+    parser.add_argument("--prompt-project", default="t5")
+    parser.add_argument("--prompt-template", default="source")
     parser.add_argument("--prompt-version", default="current")
-    parser.add_argument("--model", default="hf-internal-testing/tiny-random-gpt2")
+    parser.add_argument("--model", default="t5-small")
     parser.add_argument("--max-steps", type=int, default=None)
-    parser.add_argument("--config", help="optional base config YAML")
-    parser.add_argument("--run-id", help="optional run folder name")
+    parser.add_argument("--config")
+    parser.add_argument("--run-id")
     parser.add_argument("--train", action="store_true", help="call train.py after creating the run")
-    return parser.parse_args(argv)
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    run_dir = create_experiment(args)
+    args = parser.parse_args(argv)
+    run_dir = create_run(args)
     if args.train:
-        cmd = [sys.executable, str(ROOT / "train.py"), "--run-dir", str(run_dir)]
-        return subprocess.call(cmd)
+        return subprocess.call([sys.executable, str(ROOT / "train.py"), "--run-dir", str(run_dir)])
     return 0
 
 
