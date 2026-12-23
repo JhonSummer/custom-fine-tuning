@@ -1,0 +1,42 @@
+# secrets / env
+.env
+.env.*
+*.env
+*.pem
+*.key
+secrets.*
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# generated experiment outputs
+*.sqlite
+*.sqlite3
+*.db
+experiments/*/run-*/
+
+# checkpoints / model weights
+checkpoints/
+outputs/
+runs/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.gguf
+
+# experiment trackers
+wandb/
+mlruns/
+.trackio/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
