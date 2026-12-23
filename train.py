@@ -2,8 +2,8 @@
 """Standalone trainer: python train.py --run-dir experiments/<name>/<run-id>
 
 Trains from the run's frozen config, prompt and slots; never re-reads the prompt
-`current` pointer. If <run>/checkpoint exists it resumes from there, appending to
-metrics.jsonl. This module does not import the experiment CLI.
+`current` pointer. If <run>/checkpoint (or checkpoint.prev) exists it resumes from
+there, appending to metrics.jsonl. This module does not import the experiment CLI.
 """
 
 from __future__ import annotations
@@ -38,14 +38,20 @@ def set_rng_state(state: dict) -> None:
 
 
 def save_checkpoint(path: Path, model, tokenizer, optimizer, position: dict) -> None:
-    """Weights (safetensors), tokenizer, optimizer, step, RNG and data position; swapped in when complete."""
-    staging = path.with_name(path.name + ".tmp")
+    """Weights (safetensors), tokenizer, optimizer, step, RNG and data position.
+
+    A complete checkpoint exists at every instant: `checkpoint`, or `checkpoint.prev` between the two renames.
+    """
+    staging, previous = path.with_name(path.name + ".tmp"), path.with_name(path.name + ".prev")
     shutil.rmtree(staging, ignore_errors=True)
     model.save_pretrained(staging)
     tokenizer.save_pretrained(staging)
     torch.save({"optimizer": optimizer.state_dict(), "rng": rng_state(), **position}, staging / "state.pt")
-    shutil.rmtree(path, ignore_errors=True)
+    if path.exists():  # otherwise `previous` may be the only complete checkpoint; keep it until `path` exists
+        shutil.rmtree(previous, ignore_errors=True)
+        path.rename(previous)
     staging.rename(path)
+    shutil.rmtree(previous, ignore_errors=True)
     print(f"saved checkpoint at step {position['step']} -> {path}")
 
 
@@ -120,6 +126,7 @@ def fit(model, tokenizer, device, features, eval_data, config, hooks, run_dir: P
         step += 1
         record = {"step": step, "loss": loss_sum, "grad_norm": grad_norm, "lr": lr, "supervised_tokens": supervised,
                   "epoch": epoch, "batch_in_epoch": batch_in_epoch, "timestamp": datetime.now(timezone.utc).isoformat()}
+        # Append-only: a resume repeats the steps after the last checkpoint, so readers take the last row per step.
         append_jsonl(run_dir / "metrics.jsonl", record)
         print(f"step {step}/{max_steps} loss={loss_sum:.6f} grad_norm={grad_norm:.4f}")
         if eval_every and step % eval_every == 0:
@@ -143,11 +150,12 @@ def train(run_dir: Path, max_steps: int | None = None, deadline_minutes: float |
     hooks = load_frozen_slots(run_dir)
     print(f"prompt {config['prompt']['version']} sha256={provenance['prompt']['sha256']} (frozen in run)")
     checkpoint = run_dir / "checkpoint"
-    state = torch.load(checkpoint / "state.pt", weights_only=False) if (checkpoint / "state.pt").exists() else None
+    resume_from = checkpoint if checkpoint.exists() else run_dir / "checkpoint.prev"
+    state = torch.load(resume_from / "state.pt", weights_only=False) if (resume_from / "state.pt").exists() else None
     invocation = {"started_at": datetime.now(timezone.utc).isoformat(), "max_steps": max_steps,
                   "deadline_minutes": deadline_minutes, "resume_from_step": state["step"] if state else None}
     append_jsonl(run_dir / "invocations.jsonl", invocation)
-    model, tokenizer, device = load_model(config, hooks, checkpoint if state else None)
+    model, tokenizer, device = load_model(config, hooks, resume_from if state else None)
 
     rows = render_examples(read_rows(ROOT / config["dataset"]["path"]), prompt_source)
     features = [hooks["encode"](row, tokenizer, config) for row in rows]
