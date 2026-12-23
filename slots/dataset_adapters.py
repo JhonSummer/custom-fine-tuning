@@ -8,12 +8,16 @@
 #          "target" = row["output"].
 #     tokenizer: the tokenizer returned by models.load_model().
 #     config: the run's frozen config.
-#     Returns lists or 1-D tensors, unpadded, with keys input_ids, attention_mask
-#     and labels. For seq2seq, input_ids encode the source and labels the target.
-#     Padding happens per batch in data.collate_seq2seq (labels padded with -100).
-#     Rejected: missing keys, or labels with no supervised token.
-#     Default: data.encode_seq2seq (truncates to training.max_source_length and
-#     training.max_target_length).
+#     Returns lists or 1-D tensors with keys input_ids, attention_mask and labels.
+#     For seq2seq, input_ids encode the source and labels the target (unpadded).
+#     For causal, input_ids is the whole sequence and labels has -100 wherever the
+#     position is prompt or padding (padding is found by attention_mask == 0).
+#     Padding happens per batch in data.collate_padded (labels padded with -100).
+#     Rejected: missing keys, labels with no supervised token, seq2seq labels that
+#     contain the pad id, seq2seq targets copied into input_ids, and causal labels
+#     that are not -100 at padding positions.
+#     Default: data.encode_example, which picks encode_seq2seq or encode_causal by
+#     model.type (truncates to training.max_source_length and max_target_length).
 #
 # Resolution: <slots_dir>/dataset_adapters.py (run) > slots/dataset_adapters.py
 # (project) > built-in. The winning source is frozen into the run before training.

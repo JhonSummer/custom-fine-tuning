@@ -1,6 +1,6 @@
 # custom-fine-tuning
 
-A small T5 seq2seq fine-tuning engine. It runs on CPU with `t5-small` and keeps the
+A small fine-tuning engine for T5 seq2seq (`t5-small`) and decoder-only causal SFT. It runs on CPU and keeps the
 training path short enough to read in one sitting.
 
 ## Setup
@@ -24,6 +24,11 @@ and, if set, every `training.checkpoint_every_steps`, plus at the end and at the
 
 Only flags you pass override the YAML. A run folder is never overwritten.
 
+Causal SFT (`model.type: causal`, see `experiments/smollm2-causal/config.yaml`) trains on prompt + target + eos with
+the loss on target and eos only. LoRA is not part of the core; `examples/lora_patchwork.py` shows it as a run-level
+`patchwork.after_load` override (needs `pip install peft`). A peft checkpoint stores only the adapter, and the same
+override re-attaches it on resume.
+
 ## Reading order
 
 One path, plain functions, explicit calls:
@@ -33,8 +38,8 @@ One path, plain functions, explicit calls:
    the prompt into the run (`prompt.jinja`), freezes slot sources, and writes `config.yaml`,
    `slots.json` and `provenance.json` (git revision, sha256 of config, prompt, dataset and slots, package versions).
 3. `models.py` `load_model()`: calls `before_load`, loads a matched model and tokenizer, calls `after_load`, picks the device.
-4. `data.py` `build_dataloader()`: rows rendered with the run's frozen prompt, encoded by `encode`, batched for the
-   objective (seq2seq now; causal LM has one marked branch point), in a seeded order that can start mid-epoch.
+4. `data.py` `build_dataloader()`: rows rendered with the run's frozen prompt, encoded by `encode` (seq2seq or causal
+   by `model.type`), right-padded per batch, in a seeded order that can start mid-epoch.
 5. `train.py` `fit()`: gradient accumulation, forward, loss, backward, clipping, AdamW, then `evaluate()`
    (eval loss, greedy generations, `score`) and `save_checkpoint()`.
 

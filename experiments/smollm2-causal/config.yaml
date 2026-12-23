@@ -1,0 +1,21 @@
+experiment: smollm2-causal
+model:
+  name: HuggingFaceTB/SmolLM2-135M
+  type: causal
+prompt:
+  project: t5
+  template: source
+  version: current
+dataset:
+  path: data/t5_tiny.jsonl
+training:
+  max_steps: 30
+  batch_size: 4
+  grad_accum_steps: 1
+  lr: 0.002
+  max_grad_norm: 1.0
+  max_source_length: 48
+  max_target_length: 16
+  eval_every: 0
+  checkpoint_every_minutes: 12
+  seed: 0

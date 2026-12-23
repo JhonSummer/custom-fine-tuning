@@ -44,7 +44,7 @@ def save_checkpoint(path: Path, model, tokenizer, optimizer, position: dict) -> 
     """
     staging, previous = path.with_name(path.name + ".tmp"), path.with_name(path.name + ".prev")
     shutil.rmtree(staging, ignore_errors=True)
-    model.save_pretrained(staging)
+    model.save_pretrained(staging)  # peft models save only their adapter (adapter_config.json + adapter_model.safetensors)
     tokenizer.save_pretrained(staging)
     torch.save({"optimizer": optimizer.state_dict(), "rng": rng_state(), **position}, staging / "state.pt")
     if path.exists():  # otherwise `previous` may be the only complete checkpoint; keep it until `path` exists
@@ -68,7 +68,10 @@ def evaluate(model, tokenizer, device, features, rows, config, score, run_dir: P
     for start in range(0, len(rows), batch_size):
         sources = [row["source"] for row in rows[start : start + batch_size]]
         inputs = tokenizer(sources, return_tensors="pt", padding=True).to(device)
-        generated = model.generate(**inputs, max_new_tokens=int(training.get("max_target_length", 32)))
+        generated = model.generate(**inputs, max_new_tokens=int(training.get("max_target_length", 32)),
+                                   pad_token_id=tokenizer.pad_token_id)
+        if config["model"].get("type") == "causal":  # decoder-only output starts with the prompt
+            generated = generated[:, inputs["input_ids"].shape[1] :]
         predictions += tokenizer.batch_decode(generated, skip_special_tokens=True)
     scores = score(predictions, [row["target"] for row in rows])
     samples = [{"source": r["source"], "target": r["target"], "prediction": p} for r, p in zip(rows[:3], predictions)]

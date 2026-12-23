@@ -3,7 +3,8 @@
 # Optional functions, called by models.load_model() in this order:
 #
 #   before_load(config, kwargs) -> dict
-#     config: the run's frozen config (dict, read-only by convention).
+#     config: the run's frozen config plus "checkpoint" (the folder being resumed
+#             from, or None on a fresh start).
 #     kwargs: keyword arguments for <ModelClass>.from_pretrained(), starting from
 #             config["model"]["load_kwargs"] (or {}).
 #     Returns the kwargs dict to pass on (for example dtype or attn_implementation).

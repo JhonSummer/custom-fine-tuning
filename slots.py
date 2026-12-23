@@ -16,7 +16,7 @@ import shutil
 from functools import lru_cache
 from pathlib import Path
 
-from data import encode_seq2seq
+from data import encode_example
 
 ROOT = Path(__file__).resolve().parent
 
@@ -48,7 +48,7 @@ SLOTS = {
         "before_load": (("config", "kwargs"), before_load),
         "after_load": (("model", "tokenizer", "config"), after_load),
     },
-    "dataset_adapters": {"encode": (("row", "tokenizer", "config"), encode_seq2seq)},
+    "dataset_adapters": {"encode": (("row", "tokenizer", "config"), encode_example)},
     "config_planner": {"propose": (("model_info", "hardware", "budget"), propose)},
     "weight_converters": {"export": (("checkpoint", "destination", "config"), export)},
     "eval_harness": {"score": (("predictions", "references"), score)},
@@ -74,9 +74,13 @@ def contains(sequence: list, part: list) -> bool:
     return any(sequence[i : i + len(part)] == part for i in range(len(sequence) - len(part) + 1))
 
 
-def check_encode(value: dict, row: dict, tokenizer) -> dict:
-    """Seq2seq checks that need the row and tokenizer: masked label padding, no target copied into the source."""
+def check_encode(value: dict, row: dict, tokenizer, config: dict) -> dict:
+    """Checks that need the row and tokenizer: masked label padding; for seq2seq, no target copied into the source."""
     labels, pad = [int(x) for x in value["labels"]], tokenizer.pad_token_id
+    if config["model"].get("type", "seq2seq") == "causal":  # pad may equal eos, so check padding by position
+        if any(label != -100 and not int(mask) for label, mask in zip(labels, value["attention_mask"])):
+            raise ValueError("dataset_adapters/encode: padding positions in labels must be -100")
+        return value
     if pad is not None and pad in labels:
         raise ValueError("dataset_adapters/encode: pad tokens in labels must be -100")
     target = [x for x in labels if x not in (-100, tokenizer.eos_token_id)]
@@ -91,7 +95,7 @@ def checked(name: str, fn, params: tuple):
     if tuple(inspect.signature(fn).parameters) != params:
         raise TypeError(f"slot {name} must have parameters {params}, got {tuple(inspect.signature(fn).parameters)}")
     if name == "encode":
-        return lambda *args: check_encode(check_output(name, fn(*args)), *args[:2])  # args: row, tokenizer, config
+        return lambda *args: check_encode(check_output(name, fn(*args)), *args)  # args: row, tokenizer, config
     return lambda *args: check_output(name, fn(*args))
 
 

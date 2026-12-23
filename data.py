@@ -34,8 +34,26 @@ def encode_seq2seq(row: dict, tokenizer, config: dict) -> dict:
     return {"input_ids": source["input_ids"], "attention_mask": source["attention_mask"], "labels": target["input_ids"]}
 
 
-def collate_seq2seq(features: list[dict], pad_id: int) -> dict:
-    """Pad per batch; label padding becomes -100 so the loss ignores it."""
+def encode_causal(row: dict, tokenizer, config: dict) -> dict:
+    """Built-in causal encode: prompt + target + eos in one sequence; only target and eos are supervised."""
+    training = config.get("training") or {}
+    max_source, max_target = int(training.get("max_source_length", 32)), int(training.get("max_target_length", 32))
+    prompt = tokenizer(row["source"])["input_ids"][:max_source]  # same special tokens as generation prompts
+    target = tokenizer(" " + row["target"], add_special_tokens=False)["input_ids"][: max_target - 1]
+    target = target + [tokenizer.eos_token_id]
+    return {"input_ids": prompt + target, "attention_mask": [1] * (len(prompt) + len(target)),
+            "labels": [-100] * len(prompt) + target}
+
+
+def encode_example(row: dict, tokenizer, config: dict) -> dict:
+    """Built-in encode for the run's model.type."""
+    if config["model"].get("type", "seq2seq") == "causal":
+        return encode_causal(row, tokenizer, config)
+    return encode_seq2seq(row, tokenizer, config)
+
+
+def collate_padded(features: list[dict], pad_id: int) -> dict:
+    """Right-pad per batch; padded label positions become -100 (by position, never by token id)."""
     def pad(key, value):
         return pad_sequence([torch.as_tensor(f[key]) for f in features], batch_first=True, padding_value=value)
 
@@ -51,10 +69,9 @@ def build_dataloader(features: list[dict], config: dict, pad_id: int, epoch: int
     training = config.get("training") or {}
     batch_size = int(training.get("batch_size", 2))
     objective = config["model"].get("type", "seq2seq")
-    if objective == "seq2seq":
-        collate = partial(collate_seq2seq, pad_id=pad_id)
-    else:  # the one branch point for causal_lm: add collate_causal (prompt masking, packing) here
+    if objective not in ("seq2seq", "causal"):  # the one branch point for new objectives (e.g. packing)
         raise NotImplementedError(f"no batching for objective {objective}")
+    collate = partial(collate_padded, pad_id=pad_id)
     # Own generator: DataLoader draws a seed per iterator; using the global RNG would shift dropout on resume.
     generator = torch.Generator().manual_seed(int(training.get("seed", 0)) + epoch)
     order = torch.randperm(len(features), generator=generator).tolist()
