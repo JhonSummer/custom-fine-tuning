@@ -1,4 +1,0 @@
-{"instruction": "Say hello.", "input": "", "output": "Hello."}
-{"instruction": "Repeat the word.", "input": "cat", "output": "cat"}
-{"instruction": "Answer briefly.", "input": "2+2", "output": "4"}
-{"instruction": "Name a color.", "input": "", "output": "blue"}

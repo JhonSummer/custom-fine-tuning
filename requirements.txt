@@ -2,5 +2,5 @@ torch
 transformers
 jinja2
 pyyaml
+sentencepiece
 safetensors
-# optional: peft (LoRA), wandb (only used when WANDB_API_KEY is set)
